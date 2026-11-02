@@ -1,0 +1,15 @@
+flowchart TD
+ A[Fundus image] --> B[Vessel segmentation]
+ B --> C[Vessel graph extraction]
+ C --> D[Graph neural encoder]
+ A --> E[Retinal image encoder]
+ F[Physiological time series] --> G[Physiology encoder]
+ D --> H[Multimodal fusion]
+ E --> H
+ G --> H
+ H --> I[Temporal state model]
+ I --> J[Experimental disease heads]
+ B --> K[Biomarker extraction]
+ J --> L[Reliability concepts]
+ K --> L
+ L --> M[Proposed API]
