@@ -26,6 +26,15 @@ from .image_ops import (
     theoretical_bits_per_pixel,
 )
 from .optional_phases import log_phase_availability
+from .proxy import (
+    ResNet50Features,
+    classifier_metrics,
+    cosine_similarity,
+    find_rapid_twin_checkpoints,
+    frangi_vessel_mask,
+    segmentation_metrics,
+    train_grade_classifier,
+)
 from .schema import METRIC_COLUMNS, new_metric_row
 from .statistics import write_csv, write_statistics
 from .visualization import (
@@ -67,6 +76,9 @@ def _conditions(
     )
     for method, kind in method_kinds:
         method_levels = kmeans_levels if kind == "kmeans_rgb" else levels
+        if kind == "uniform_green" and 8 not in method_levels:
+            # The pilot could omit this condition when a custom --levels list excluded 8.
+            method_levels = list(method_levels) + [8]
         for level in method_levels:
             conditions.append((method, kind, level))
             if use_clahe:
@@ -137,6 +149,7 @@ def run_study(args: argparse.Namespace) -> Dict[str, object]:
         labels_file=args.labels_file,
         masks_dir=args.masks_dir,
         max_images=args.max_images,
+        per_grade=args.per_grade,
         seed=args.seed,
     )
     results_dir = args.results_dir.expanduser().resolve()
@@ -145,12 +158,53 @@ def run_study(args: argparse.Namespace) -> Dict[str, object]:
     visualization_dir.mkdir(parents=True, exist_ok=True)
 
     phase_status = log_phase_availability(LOGGER)
+    repository_root = Path(__file__).resolve().parents[2]
+    checkpoints = find_rapid_twin_checkpoints(repository_root)
+    checkpoint_paths = {name: str(path) if path is not None else None for name, path in checkpoints.items()}
+    if any(checkpoints.values()):
+        LOGGER.warning(
+            "RAPiD-Twin checkpoints were found (%s), but this checkout has no importable inference adapters; "
+            "downstream values below are from the proxy, not RAPiD-Twin.",
+            checkpoint_paths,
+        )
+    else:
+        LOGGER.warning(
+            "RAPiD-Twin checkpoints are unavailable; downstream values below are from the proxy, "
+            "not RAPiD-Twin performance."
+        )
+
+    feature_extractor: Optional[ResNet50Features]
+    try:
+        feature_extractor = ResNet50Features()
+        LOGGER.info("Embedding proxy: pretrained ImageNet ResNet-50, global-average-pooled features.")
+    except RuntimeError as error:
+        feature_extractor = None
+        LOGGER.warning("Embedding proxy unavailable: %s", error)
+    baseline_features: Dict[str, np.ndarray] = {}
+    classifier = None
+    classifier_validation: List[ImageRecord] = []
+    if feature_extractor is not None:
+        for record in tqdm(records, desc="Extracting baseline embeddings", unit="image"):
+            try:
+                baseline_features[record.image_name] = feature_extractor.extract(load_rgb(record.image_path))
+            except ValueError as error:
+                LOGGER.warning("Baseline embedding skipped for %s: %s", record.image_name, error)
+    if args.train_classifier:
+        if feature_extractor is None:
+            raise RuntimeError("--train-classifier requires the pretrained ResNet-50 embedding proxy.")
+        classifier, classifier_validation = train_grade_classifier(records, baseline_features, args.seed)
+        LOGGER.info(
+            "Trained fixed-seed DR-grade classifier on 256-level ResNet features; validation images=%d.",
+            len(classifier_validation),
+        )
+
     visual_records = select_visual_records(records, args.visual_samples, args.seed)
     visual_names = {record.image_name for record in visual_records}
     metric_rows: List[Dict[str, object]] = []
     quality_counts: Dict[str, int] = {}
     unreadable_images: List[str] = []
     generated_condition_count = 0
+    variant_features: Dict[Tuple[str, int], Dict[str, np.ndarray]] = {}
 
     for image_index, record in enumerate(tqdm(records, desc="Quantizing fundus images", unit="image")):
         try:
@@ -179,6 +233,20 @@ def run_study(args: argparse.Namespace) -> Dict[str, object]:
             fov_mask,
             bits_per_pixel=24.0,
         )
+        base_segmentation = frangi_vessel_mask(original[:, :, 1], fov_mask)
+        baseline_metrics.update(
+            segmentation_metrics(
+                original[:, :, 1],
+                original[:, :, 1],
+                fov_mask,
+                record,
+                baseline_mask=base_segmentation,
+            )
+        )
+        baseline_feature = baseline_features.get(record.image_name)
+        if baseline_feature is not None:
+            baseline_metrics["encoder_cosine"] = 1.0
+            baseline_metrics["embedding_cosine"] = 1.0
         metric_rows.append(
             new_metric_row(
                 image_name=record.image_name,
@@ -218,6 +286,35 @@ def run_study(args: argparse.Namespace) -> Dict[str, object]:
                     fov_mask,
                     bits_per_pixel=bits_per_pixel,
                 )
+                if method.startswith("uniform_green"):
+                    for metric in (
+                        "rgb_green_channel_mse",
+                        "rgb_green_channel_psnr",
+                        "rgb_green_channel_ssim",
+                    ):
+                        fidelity.pop(metric, None)
+                else:
+                    for metric in (
+                        "green_only_mse",
+                        "green_only_psnr",
+                        "green_only_ssim",
+                    ):
+                        fidelity.pop(metric, None)
+                fidelity.update(
+                    segmentation_metrics(
+                        original[:, :, 1],
+                        quantized[:, :, 1],
+                        fov_mask,
+                        record,
+                        baseline_mask=base_segmentation,
+                    )
+                )
+                if feature_extractor is not None and baseline_feature is not None:
+                    quantized_feature = feature_extractor.extract(quantized)
+                    similarity = cosine_similarity(baseline_feature, quantized_feature)
+                    fidelity["encoder_cosine"] = similarity
+                    fidelity["embedding_cosine"] = similarity
+                    variant_features.setdefault((method, level), {})[record.image_name] = quantized_feature
                 metric_rows.append(
                     new_metric_row(
                         image_name=record.image_name,
@@ -255,6 +352,55 @@ def run_study(args: argparse.Namespace) -> Dict[str, object]:
                 levels,
             )
 
+    if classifier is not None:
+        condition_predictions: Dict[Tuple[str, int], Dict[str, int]] = {}
+        for condition, features in variant_features.items():
+            condition_predictions[condition] = {
+                name: int(classifier.predict(feature.reshape(1, -1))[0])
+                for name, feature in features.items()
+            }
+        baseline_predictions = {
+            record.image_name: int(classifier.predict(baseline_features[record.image_name].reshape(1, -1))[0])
+            for record in classifier_validation
+            if record.image_name in baseline_features
+        }
+
+        def annotate_classifier(
+            method: str,
+            level: int,
+            predictions: Dict[str, int],
+        ) -> None:
+            validation = [
+                record for record in classifier_validation
+                if record.image_name in predictions
+            ]
+            if not validation:
+                return
+            aggregate = classifier_metrics(
+                classifier,
+                classifier_validation,
+                {
+                    name: feature
+                    for name, feature in (
+                        baseline_features.items() if method == "baseline"
+                        else variant_features.get((method, level), {}).items()
+                    )
+                },
+            )
+            for row in metric_rows:
+                if row.get("method") != method or str(row.get("levels")) != str(level):
+                    continue
+                name = str(row.get("image_name"))
+                if name not in predictions:
+                    continue
+                truth = next(record.dr_grade for record in validation if record.image_name == name)
+                row["classifier_accuracy"] = float(predictions[name] == truth)
+                row["classifier_kappa"] = aggregate["classifier_kappa"]
+
+        annotate_classifier("baseline", 256, baseline_predictions)
+        for method, level in variant_features:
+            annotate_classifier(method, level, condition_predictions[(method, level)])
+
     metrics_path = results_dir / "metrics.csv"
     write_csv(metrics_path, metric_rows, METRIC_COLUMNS)
     reports = write_statistics(results_dir, metric_rows)
@@ -274,8 +420,16 @@ def run_study(args: argparse.Namespace) -> Dict[str, object]:
         "levels": levels,
         "kmeans_levels": kmeans_levels,
         "clahe_enabled": args.clahe,
+        "per_grade": args.per_grade,
         "image_metrics_device": "cpu",
-        "model_inference": "skipped; importable phase models and checkpoints are unavailable",
+        "model_inference": "downstream proxy; results are not RAPiD-Twin performance",
+        "downstream_source": "proxy_not_rapid_twin",
+        "rapid_twin_checkpoints": checkpoint_paths,
+        "embedding_proxy": (
+            "pretrained ImageNet ResNet-50 global-average-pooled features"
+            if feature_extractor is not None else "unavailable"
+        ),
+        "classifier_enabled": bool(args.train_classifier),
         "selected_image_count": len(records),
         "generated_quantization_rows": generated_condition_count,
         "unreadable_images": unreadable_images,
@@ -288,6 +442,8 @@ def run_study(args: argparse.Namespace) -> Dict[str, object]:
             "summary_statistics": str(results_dir / "summary_statistics.csv"),
             "paired_tests": str(results_dir / "paired_wilcoxon_holm.csv"),
             "minimum_acceptable_levels": str(results_dir / "minimum_acceptable_levels.csv"),
+            "results_summary_csv": str(results_dir / "results_summary.csv"),
+            "results_summary_markdown": str(results_dir / "results_summary.md"),
             "figures": str(visualization_dir),
         },
     }
@@ -310,7 +466,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--results-dir", type=Path, default=Path("results/quantization_study"))
     parser.add_argument("--levels", nargs="+", type=int, default=list(DEFAULT_LEVELS))
     parser.add_argument("--kmeans-levels", nargs="+", type=int, default=list(DEFAULT_KMEANS_LEVELS))
-    parser.add_argument("--max-images", type=int, default=None, help="Optional fixed-seed stratified subset size.")
+    parser.add_argument("--per-grade", type=int, default=40, help="Maximum fixed-seed stratified sample per DR grade.")
+    parser.add_argument("--max-images", type=int, default=None, help="Legacy total subset-size override; disables --per-grade sampling.")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--visual-samples", type=int, default=10)
     parser.add_argument("--fov-threshold", type=int, default=5)
@@ -319,6 +476,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--clahe", action="store_true", help="Add CLAHE-before-quantization conditions.")
     parser.add_argument("--clahe-clip-limit", type=float, default=2.0)
     parser.add_argument("--clahe-tile-grid-size", type=int, default=8)
+    parser.add_argument(
+        "--train-classifier",
+        action="store_true",
+        help="Train a fixed-seed DR classifier on 256-level ResNet features and evaluate quantized validation images.",
+    )
     return parser
 
 

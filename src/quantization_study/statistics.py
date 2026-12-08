@@ -13,6 +13,13 @@ SUMMARY_METRICS = (
     "mse",
     "psnr",
     "ssim",
+    "green_only_mse",
+    "green_only_psnr",
+    "green_only_ssim",
+    "green_only_png_size_kb",
+    "rgb_green_channel_mse",
+    "rgb_green_channel_psnr",
+    "rgb_green_channel_ssim",
     "entropy",
     "storage_kb",
     "png_size_kb",
@@ -27,6 +34,9 @@ SUMMARY_METRICS = (
     "vessel_length",
     "gnn_cosine",
     "encoder_cosine",
+    "embedding_cosine",
+    "classifier_accuracy",
+    "classifier_kappa",
     "biomarker_rel_error",
 )
 
@@ -57,6 +67,8 @@ def summarize_rows(rows: Sequence[Dict[str, object]]) -> List[Dict[str, object]]
     for (scope, grade, method, levels), group in sorted(groups.items()):
         for metric in SUMMARY_METRICS:
             values = [number for row in group if (number := _numeric(row.get(metric))) is not None]
+            if metric == "classifier_kappa":
+                values = [] if scope == "grade" else list(dict.fromkeys(values))
             summaries.append(
                 {
                     "scope": scope,
@@ -66,7 +78,11 @@ def summarize_rows(rows: Sequence[Dict[str, object]]) -> List[Dict[str, object]]
                     "metric": metric,
                     "count": len(values),
                     "mean": float(np.mean(values)) if values else "",
-                    "std": float(np.std(values, ddof=1)) if len(values) > 1 else (0.0 if values else ""),
+                    "std": (
+                        float(np.std(values, ddof=1))
+                        if len(values) > 1
+                        else ("" if metric == "classifier_kappa" or not values else 0.0)
+                    ),
                     "median": float(np.median(values)) if values else "",
                 }
             )
@@ -119,7 +135,18 @@ def paired_wilcoxon_rows(rows: Sequence[Dict[str, object]]) -> List[Dict[str, ob
             if row.get("method") != "baseline"
         }
     )
-    test_metrics = ("seg_agreement_dice", "gnn_cosine", "encoder_cosine")
+    test_metrics = (
+        "mse",
+        "ssim",
+        "green_only_mse",
+        "green_only_ssim",
+        "rgb_green_channel_mse",
+        "rgb_green_channel_ssim",
+        "seg_agreement_dice",
+        "seg_agreement_iou",
+        "embedding_cosine",
+        "classifier_accuracy",
+    )
     raw_tests: List[Dict[str, object]] = []
     for method, levels in conditions:
         condition_rows = [
@@ -161,6 +188,11 @@ def paired_wilcoxon_rows(rows: Sequence[Dict[str, object]]) -> List[Dict[str, ob
                     "status": "skipped_insufficient_pairs",
                 }
                 if len(baseline_values) >= 2:
+                    if np.allclose(baseline_values, quantized_values, rtol=0.0, atol=1e-12):
+                        result["p_value"] = 1.0
+                        result["status"] = "tested_all_differences_zero"
+                        raw_tests.append(result)
+                        continue
                     try:
                         statistic = wilcoxon(
                             baseline_values,
@@ -169,8 +201,12 @@ def paired_wilcoxon_rows(rows: Sequence[Dict[str, object]]) -> List[Dict[str, ob
                             alternative="two-sided",
                             method="auto",
                         )
-                        result["p_value"] = float(statistic.pvalue)
-                        result["status"] = "tested"
+                        p_value = float(statistic.pvalue)
+                        if math.isfinite(p_value):
+                            result["p_value"] = p_value
+                            result["status"] = "tested"
+                        else:
+                            result["status"] = "skipped_nonfinite_test_result"
                     except ValueError:
                         result["p_value"] = 1.0
                         result["status"] = "tested_all_differences_zero"
@@ -178,7 +214,7 @@ def paired_wilcoxon_rows(rows: Sequence[Dict[str, object]]) -> List[Dict[str, ob
 
     families: Dict[Tuple[str, str, str], List[int]] = {}
     for index, result in enumerate(raw_tests):
-        if result["status"] == "tested":
+        if result["status"] in ("tested", "tested_all_differences_zero"):
             family = (str(result["scope"]), str(result["dr_grade"]), str(result["metric"]))
             families.setdefault(family, []).append(index)
     for indices in families.values():
@@ -196,9 +232,10 @@ def minimum_acceptable_rows(
 ) -> List[Dict[str, object]]:
     """Find the coarsest tested level passing each available phase criterion."""
     specifications = (
-        ("phase_1_segmentation", "seg_agreement_dice", "relative_to_baseline"),
-        ("phase_2_gnn", "gnn_cosine", "absolute_threshold"),
-        ("phase_3_encoder", "encoder_cosine", "absolute_threshold"),
+        ("ssim_0.95", "ssim", "absolute_threshold", 0.95),
+        ("agreement_dice_within_2pct", "seg_agreement_dice", "relative_to_baseline", agreement_drop),
+        ("embedding_cosine_0.95", "embedding_cosine", "absolute_threshold", cosine_threshold),
+        ("classifier_kappa_within_5pct", "classifier_kappa", "relative_to_baseline", 0.05),
     )
     scopes: List[Tuple[str, Optional[int]]] = [("all", None)]
     grades = sorted(
@@ -213,7 +250,7 @@ def minimum_acceptable_rows(
         if row.get("method") == "baseline" and str(row.get("levels")) == "256"
     }
 
-    for phase, metric, threshold_kind in specifications:
+    for phase, metric, threshold_kind, threshold_value in specifications:
         for scope, grade in scopes:
             for method in methods:
                 candidates: List[Tuple[int, float, float]] = []
@@ -245,12 +282,24 @@ def minimum_acceptable_rows(
                     if observed:
                         candidates.append((level, float(np.mean(observed)), float(np.mean(baseline_values))))
 
-                if threshold_kind == "relative_to_baseline":
-                    passes = [item for item in candidates if item[1] >= item[2] * (1.0 - agreement_drop)]
-                    threshold = f"within {agreement_drop:.1%} of paired 256-level baseline"
+                if phase == "classifier_kappa_within_5pct" and scope == "grade":
+                    passes = []
+                    threshold = "cohort-level criterion; not defined within a single grade"
+                    status = "not_applicable_grade_scope"
+                elif threshold_kind == "relative_to_baseline":
+                    if phase == "classifier_kappa_within_5pct":
+                        passes = [
+                            item for item in candidates
+                            if abs(item[1] - item[2]) <= threshold_value * abs(item[2]) + 1e-12
+                        ]
+                    else:
+                        passes = [item for item in candidates if item[1] >= item[2] * (1.0 - threshold_value)]
+                    threshold = f"within {threshold_value:.1%} of paired 256-level baseline"
+                    status = "evaluated"
                 else:
-                    passes = [item for item in candidates if item[1] > cosine_threshold]
-                    threshold = f"> {cosine_threshold:.3f}"
+                    passes = [item for item in candidates if item[1] >= threshold_value]
+                    threshold = f">= {threshold_value:.3f}"
+                    status = "evaluated"
                 best = min(passes, key=lambda item: item[0]) if passes else None
                 result_rows.append(
                     {
@@ -262,24 +311,13 @@ def minimum_acceptable_rows(
                         "minimum_levels": best[0] if best is not None else "",
                         "threshold": threshold,
                         "mean_at_minimum": best[1] if best is not None else "",
-                        "status": "evaluated" if best is not None else (
-                            "no_level_passed" if candidates else "not_evaluated_phase_unavailable"
+                        "status": status if phase == "classifier_kappa_within_5pct" and scope == "grade" else (
+                            "evaluated" if best is not None else (
+                                "no_level_passed" if candidates else "not_evaluated_phase_unavailable"
+                            )
                         ),
                     }
                 )
-    result_rows.append(
-        {
-            "phase": "phase_8_biomarkers",
-            "scope": "all",
-            "dr_grade": "",
-            "method": "",
-            "metric": "biomarker_rel_error",
-            "minimum_levels": "",
-            "threshold": "not specified",
-            "mean_at_minimum": "",
-            "status": "not_evaluated_no_acceptance_threshold_or_importable_extractor",
-        }
-    )
     return result_rows
 
 
@@ -311,6 +349,29 @@ def write_statistics(results_dir: Path, rows: Sequence[Dict[str, object]]) -> Di
         "threshold", "mean_at_minimum", "status",
     )
     write_csv(results_dir / "minimum_acceptable_levels.csv", acceptance_rows, acceptance_fields)
+    summary_markdown = [
+        "# Quantization study results summary",
+        "",
+        "| Criterion | Scope | DR grade | Method | Lowest level | Mean at level | Threshold | Status |",
+        "|---|---|---:|---|---:|---:|---|---|",
+    ]
+    for row in acceptance_rows:
+        summary_markdown.append(
+            "| {phase} | {scope} | {grade} | {method} | {level} | {mean} | {threshold} | {status} |".format(
+                phase=row["phase"],
+                scope=row["scope"],
+                grade=row["dr_grade"] if row["dr_grade"] != "" else "all",
+                method=row["method"],
+                level=row["minimum_levels"] if row["minimum_levels"] != "" else "NA",
+                mean=row["mean_at_minimum"] if row["mean_at_minimum"] != "" else "NA",
+                threshold=row["threshold"],
+                status=row["status"],
+            )
+        )
+    (results_dir / "results_summary.md").write_text(
+        "\n".join(summary_markdown) + "\n", encoding="utf-8"
+    )
+    write_csv(results_dir / "results_summary.csv", acceptance_rows, acceptance_fields)
     return {
         "summary_rows": summary_rows,
         "paired_test_rows": test_rows,

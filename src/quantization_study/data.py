@@ -45,6 +45,8 @@ def _find_images_dir(data_dir: Path, override: Optional[Path]) -> Path:
         data_dir / "resized_train",
         data_dir / "resized_train_cropped" / "resized_train_cropped",
         data_dir / "resized_train_cropped",
+        data_dir / "data_drive" / "images",
+        data_dir / "data_drive",
         data_dir,
     )
     for candidate in candidates:
@@ -186,12 +188,36 @@ def stratified_subset(
     return selected
 
 
+def stratified_per_grade_subset(
+    records: Sequence[ImageRecord],
+    per_grade: int,
+    seed: int,
+) -> List[ImageRecord]:
+    """Select up to a fixed number of records from each grade with a fixed seed."""
+    if per_grade <= 0:
+        raise ValueError("--per-grade must be a positive integer.")
+    rng = np.random.default_rng(seed)
+    groups: Dict[str, List[ImageRecord]] = {}
+    for record in records:
+        key = str(record.dr_grade) if record.dr_grade is not None else "ungraded"
+        groups.setdefault(key, []).append(record)
+
+    selected: List[ImageRecord] = []
+    for key in sorted(groups):
+        members = groups[key]
+        order = rng.permutation(len(members))[:per_grade]
+        selected.extend(members[int(index)] for index in order)
+    rng.shuffle(selected)
+    return selected
+
+
 def load_image_records(
     data_dir: Path,
     images_dir: Optional[Path] = None,
     labels_file: Optional[Path] = None,
     masks_dir: Optional[Path] = None,
     max_images: Optional[int] = None,
+    per_grade: int = 40,
     seed: int = 42,
 ) -> Tuple[List[ImageRecord], Dict[str, object]]:
     """Discover images, match grades/masks, and return dataset provenance notes."""
@@ -201,8 +227,16 @@ def load_image_records(
     resolved_images = _find_images_dir(data_dir, images_dir)
     resolved_labels = _find_labels_file(data_dir, resolved_images, labels_file)
     resolved_masks = _resolve_optional_path(data_dir, masks_dir)
-    if resolved_masks is None and (data_dir / "masks").is_dir():
-        resolved_masks = data_dir / "masks"
+    if resolved_masks is None:
+        repository_root = Path(__file__).resolve().parents[2]
+        mask_candidates = (
+            data_dir / "masks",
+            data_dir / "data_drive" / "masks",
+            data_dir / "data_drive" / "1st_manual",
+            repository_root / "data_drive" / "masks",
+            repository_root / "data_drive" / "1st_manual",
+        )
+        resolved_masks = next((candidate for candidate in mask_candidates if candidate.is_dir()), None)
 
     label_map = _load_label_map(resolved_labels) if resolved_labels is not None else {}
     mask_map = _index_masks(resolved_masks)
@@ -248,7 +282,11 @@ def load_image_records(
     if missing_masks:
         print(f"Warning: {missing_masks} images have no matching mask under {resolved_masks}.")
 
-    selected = stratified_subset(records, max_images, seed)
+    selected = (
+        stratified_subset(records, max_images, seed)
+        if max_images is not None
+        else stratified_per_grade_subset(records, per_grade, seed)
+    )
     source_split = "training_partition" if (
         resolved_images.name.casefold().startswith("train")
         or (resolved_labels is not None and "trainlabels" in resolved_labels.name.casefold())
@@ -266,6 +304,7 @@ def load_image_records(
         "masks_dir": str(resolved_masks) if resolved_masks is not None else None,
         "available_images": len(records),
         "selected_images": len(selected),
+        "per_grade_sample_limit": per_grade if max_images is None else None,
         "source_split": source_split,
         "split_overlap_note": overlap_note,
         "masked_image_count": sum(record.mask_path is not None for record in selected),

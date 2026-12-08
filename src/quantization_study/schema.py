@@ -15,6 +15,13 @@ METRIC_COLUMNS = (
     "mse",
     "psnr",
     "ssim",
+    "green_only_mse",
+    "green_only_psnr",
+    "green_only_ssim",
+    "green_only_png_size_kb",
+    "rgb_green_channel_mse",
+    "rgb_green_channel_psnr",
+    "rgb_green_channel_ssim",
     "entropy",
     "storage_kb",
     "png_size_kb",
@@ -29,6 +36,9 @@ METRIC_COLUMNS = (
     "vessel_length",
     "gnn_cosine",
     "encoder_cosine",
+    "embedding_cosine",
+    "classifier_accuracy",
+    "classifier_kappa",
     "biomarker_rel_error",
 )
 
@@ -44,6 +54,9 @@ OPTIONAL_METRICS = (
     "vessel_length",
     "gnn_cosine",
     "encoder_cosine",
+    "embedding_cosine",
+    "classifier_accuracy",
+    "classifier_kappa",
     "biomarker_rel_error",
 )
 

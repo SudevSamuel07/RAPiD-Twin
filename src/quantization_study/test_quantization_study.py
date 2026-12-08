@@ -10,7 +10,10 @@ import unittest
 import numpy as np
 from PIL import Image
 
-from .data import load_image_records
+from .data import load_image_records, stratified_per_grade_subset
+from .proxy import frangi_vessel_mask
+from .run import _conditions
+from .statistics import minimum_acceptable_rows
 from .image_ops import (
     field_of_view_mask,
     image_fidelity_metrics,
@@ -75,6 +78,75 @@ class QuantizationStudyTests(unittest.TestCase):
         self.assertAlmostEqual(metrics["ssim"], 1.0, places=6)
         self.assertAlmostEqual(metrics["storage_kb"], 36 * 24 / 8 / 1024)
         self.assertGreater(metrics["png_size_kb"], 0.0)
+
+    def test_green_channel_metrics_ignore_red_and_blue(self) -> None:
+        """Green-only fidelity does not include unchanged or altered RGB side channels."""
+        original = np.zeros((12, 12, 3), dtype=np.uint8)
+        quantized = original.copy()
+        fov = np.ones((12, 12), dtype=bool)
+        original[:, :, 1] = 100
+        quantized[:, :, 1] = 110
+        quantized[:, :, 0] = 250
+        metrics = image_fidelity_metrics(original, quantized, fov, bits_per_pixel=8.0)
+        self.assertAlmostEqual(metrics["green_only_mse"], 100.0)
+        self.assertAlmostEqual(metrics["rgb_green_channel_mse"], 100.0)
+        self.assertLess(metrics["green_only_mse"], metrics["mse"])
+        self.assertGreater(metrics["green_only_png_size_kb"], 0.0)
+        self.assertLess(metrics["green_only_png_size_kb"], metrics["png_size_kb"])
+
+    def test_custom_levels_keep_the_eight_level_green_condition(self) -> None:
+        """The green sweep includes the study's required 8-level condition."""
+        conditions = _conditions((256, 64, 16), (32, 4), False)
+        self.assertIn(("uniform_green", "uniform_green", 8), conditions)
+
+    def test_per_grade_sampling_is_reproducible_and_capped(self) -> None:
+        """Per-grade sampling caps each group independently and is seed-stable."""
+        from .data import ImageRecord
+
+        records = [
+            ImageRecord(Path(f"{grade}_{index}.png"), f"{grade}_{index}.png", grade, None)
+            for grade in (0, 1)
+            for index in range(5)
+        ]
+        first = stratified_per_grade_subset(records, per_grade=2, seed=13)
+        second = stratified_per_grade_subset(records, per_grade=2, seed=13)
+        self.assertEqual([item.image_name for item in first], [item.image_name for item in second])
+        self.assertEqual({grade: sum(item.dr_grade == grade for item in first) for grade in (0, 1)}, {0: 2, 1: 2})
+
+    def test_frangi_proxy_returns_a_fov_limited_mask(self) -> None:
+        """The classical segmentation proxy never labels pixels outside the FOV."""
+        green = np.full((32, 32), 180, dtype=np.uint8)
+        green[14:18, 4:28] = 30
+        fov = np.zeros((32, 32), dtype=bool)
+        fov[2:30, 2:30] = True
+        result = frangi_vessel_mask(green, fov)
+        self.assertEqual(result.shape, green.shape)
+        self.assertFalse(result[~fov].any())
+
+    def test_summary_acceptance_criteria_include_grade_breakdown(self) -> None:
+        """Summary selects the lowest level passing each configured criterion."""
+        rows = [
+            {
+                "image_name": "sample.png", "dr_grade": 2, "method": "baseline", "levels": 256,
+                "ssim": 1.0, "seg_agreement_dice": 1.0, "embedding_cosine": 1.0, "classifier_kappa": 0.8,
+            },
+            {
+                "image_name": "sample.png", "dr_grade": 2, "method": "uniform_rgb", "levels": 16,
+                "ssim": 0.96, "seg_agreement_dice": 0.99, "embedding_cosine": 0.96, "classifier_kappa": 0.76,
+            },
+            {
+                "image_name": "sample.png", "dr_grade": 2, "method": "uniform_rgb", "levels": 8,
+                "ssim": 0.94, "seg_agreement_dice": 0.97, "embedding_cosine": 0.94, "classifier_kappa": 0.7,
+            },
+        ]
+        summary = minimum_acceptable_rows(rows)
+        grade_rows = [row for row in summary if row["scope"] == "grade" and row["dr_grade"] == 2]
+        passed = {row["phase"]: row["minimum_levels"] for row in grade_rows}
+        self.assertEqual(passed["ssim_0.95"], 16)
+        self.assertEqual(passed["agreement_dice_within_2pct"], 16)
+        self.assertEqual(passed["embedding_cosine_0.95"], 16)
+        classifier = next(row for row in grade_rows if row["phase"] == "classifier_kappa_within_5pct")
+        self.assertEqual(classifier["status"], "not_applicable_grade_scope")
 
     def test_nested_kaggle_layout_matches_stems_and_grades(self) -> None:
         """KaggleHub's nested image folder and extensionless CSV IDs resolve."""

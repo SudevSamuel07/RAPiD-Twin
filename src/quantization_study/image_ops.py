@@ -192,6 +192,9 @@ def _masked_ssim(
         return float("nan")
     first = original.astype(np.float32) / 255.0
     second = quantized.astype(np.float32) / 255.0
+    if first.ndim == 2:
+        first = first[:, :, None]
+        second = second[:, :, None]
     size = min(window_size, min(first.shape[:2]))
     if size % 2 == 0:
         size = max(1, size - 1)
@@ -237,9 +240,10 @@ def _mean_channel_entropy(rgb: np.ndarray, fov_mask: np.ndarray) -> float:
 
 
 def png_size_kb(rgb: np.ndarray) -> float:
-    """Return the actual encoded PNG byte size without writing a temporary file."""
+    """Return actual encoded RGB or grayscale PNG size without writing a file."""
     stream = BytesIO()
-    Image.fromarray(rgb, mode="RGB").save(stream, format="PNG", optimize=False)
+    mode = "L" if rgb.ndim == 2 else "RGB"
+    Image.fromarray(rgb, mode=mode).save(stream, format="PNG", optimize=False)
     return stream.tell() / 1024.0
 
 
@@ -270,6 +274,13 @@ def image_fidelity_metrics(
             "mse": float("nan"),
             "psnr": float("nan"),
             "ssim": float("nan"),
+            "green_only_mse": float("nan"),
+            "green_only_psnr": float("nan"),
+            "green_only_ssim": float("nan"),
+            "rgb_green_channel_mse": float("nan"),
+            "rgb_green_channel_psnr": float("nan"),
+            "rgb_green_channel_ssim": float("nan"),
+            "green_only_png_size_kb": png_size_kb(quantized[:, :, 1]),
             "entropy": float("nan"),
             "storage_kb": 0.0,
             "png_size_kb": png_size_kb(quantized),
@@ -278,11 +289,24 @@ def image_fidelity_metrics(
     delta = original.astype(np.float64)[fov_mask] - quantized.astype(np.float64)[fov_mask]
     mse = float(np.mean(delta * delta))
     psnr = float("inf") if mse == 0.0 else 10.0 * math.log10((255.0**2) / mse)
+    green_original = original[:, :, 1]
+    green_quantized = quantized[:, :, 1]
+    green_delta = green_original.astype(np.float64)[fov_mask] - green_quantized.astype(np.float64)[fov_mask]
+    green_mse = float(np.mean(green_delta * green_delta))
+    green_psnr = float("inf") if green_mse == 0.0 else 10.0 * math.log10((255.0**2) / green_mse)
+    green_ssim = _masked_ssim(green_original, green_quantized, fov_mask)
     storage_kb = pixel_count * bits_per_pixel / 8.0 / 1024.0
     return {
         "mse": mse,
         "psnr": psnr,
         "ssim": _masked_ssim(original, quantized, fov_mask),
+        "green_only_mse": green_mse,
+        "green_only_psnr": green_psnr,
+        "green_only_ssim": green_ssim,
+        "rgb_green_channel_mse": green_mse,
+        "rgb_green_channel_psnr": green_psnr,
+        "rgb_green_channel_ssim": green_ssim,
+        "green_only_png_size_kb": png_size_kb(green_quantized),
         "entropy": _mean_channel_entropy(quantized, fov_mask),
         "storage_kb": storage_kb,
         "png_size_kb": png_size_kb(quantized),
