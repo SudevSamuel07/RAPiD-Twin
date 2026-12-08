@@ -1,0 +1,82 @@
+{
+  "study": "RAPiD-Twin retinal pixel quantization study",
+  "seed": 42,
+  "levels": [
+    256,
+    128,
+    64,
+    32,
+    16,
+    8,
+    4,
+    2
+  ],
+  "kmeans_levels": [
+    64,
+    32,
+    16,
+    8,
+    4
+  ],
+  "clahe_enabled": false,
+  "image_metrics_device": "cpu",
+  "model_inference": "skipped; importable phase models and checkpoints are unavailable",
+  "selected_image_count": 5,
+  "generated_quantization_rows": 105,
+  "unreadable_images": [],
+  "low_quality_counts": {},
+  "dataset": {
+    "data_dir": "C:\\Users\\sudev\\RAPiD-Twin\\datasets\\diabetic-retinopathy-resized",
+    "images_dir": "C:\\Users\\sudev\\RAPiD-Twin\\datasets\\diabetic-retinopathy-resized\\resized_train\\resized_train",
+    "labels_file": "C:\\Users\\sudev\\RAPiD-Twin\\datasets\\diabetic-retinopathy-resized\\trainLabels.csv",
+    "masks_dir": null,
+    "available_images": 35126,
+    "selected_images": 5,
+    "source_split": "training_partition",
+    "split_overlap_note": "Input paths identify a training partition. Patient-level IDs and split manifests are unavailable, so overlap with upstream model training cannot be ruled out.",
+    "masked_image_count": 0,
+    "grade_counts": {
+      "0": 1,
+      "1": 1,
+      "2": 1,
+      "3": 1,
+      "4": 1
+    }
+  },
+  "phase_status": {
+    "phase_1_segmentation": {
+      "status": "skipped",
+      "expected_checkpoint": "Digital Twin/checkpoint/best_seg_model.pt",
+      "reason": "AttentionUNet and inference code are defined inside notebooks/02_phase1_segmentation_finetune.ipynb; there is no importable source module or checkpoint in this checkout."
+    },
+    "phase_2_graph_gnn": {
+      "status": "skipped",
+      "expected_checkpoint": "Digital Twin/checkpoint/retinal_gnn_v2.pt",
+      "reason": "build_vascular_graph_v2 and RetinalGraphTransformer are defined inside notebooks/03_phase2_graph_gnn.ipynb; there is no importable source module or checkpoint in this checkout."
+    },
+    "phase_3_retinal_encoder": {
+      "status": "skipped",
+      "expected_checkpoint": "Digital Twin/checkpoint/retinal_encoder_best.pt",
+      "reason": "RetinalStructureEncoder and its inference helpers are defined inside notebooks/04_phase3_retinal_encoder.ipynb; there is no importable source module or checkpoint in this checkout."
+    },
+    "phase_8_biomarkers": {
+      "status": "skipped",
+      "expected_checkpoint": "none",
+      "reason": "BiomarkerExtractor and build_vascular_graph are defined inside notebooks/09_phase8_biomarkers.ipynb, which is source-only and has no importable module."
+    }
+  },
+  "overlap_and_scope_warnings": [
+    "Input paths identify a training partition. Patient-level IDs and split manifests are unavailable, so overlap with upstream model training cannot be ruled out.",
+    "AttentionUNet and inference code are defined inside notebooks/02_phase1_segmentation_finetune.ipynb; there is no importable source module or checkpoint in this checkout.",
+    "build_vascular_graph_v2 and RetinalGraphTransformer are defined inside notebooks/03_phase2_graph_gnn.ipynb; there is no importable source module or checkpoint in this checkout.",
+    "RetinalStructureEncoder and its inference helpers are defined inside notebooks/04_phase3_retinal_encoder.ipynb; there is no importable source module or checkpoint in this checkout.",
+    "BiomarkerExtractor and build_vascular_graph are defined inside notebooks/09_phase8_biomarkers.ipynb, which is source-only and has no importable module."
+  ],
+  "outputs": {
+    "metrics": "C:\\Users\\sudev\\RAPiD-Twin\\results\\quantization_study\\metrics.csv",
+    "summary_statistics": "C:\\Users\\sudev\\RAPiD-Twin\\results\\quantization_study\\summary_statistics.csv",
+    "paired_tests": "C:\\Users\\sudev\\RAPiD-Twin\\results\\quantization_study\\paired_wilcoxon_holm.csv",
+    "minimum_acceptable_levels": "C:\\Users\\sudev\\RAPiD-Twin\\results\\quantization_study\\minimum_acceptable_levels.csv",
+    "figures": "C:\\Users\\sudev\\RAPiD-Twin\\results\\quantization_study\\figures"
+  }
+}

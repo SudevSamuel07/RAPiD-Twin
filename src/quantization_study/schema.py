@@ -1,0 +1,75 @@
+"""Stable CSV schema for quantization study outputs."""
+
+from __future__ import annotations
+
+from typing import Dict, Optional
+
+
+METRIC_COLUMNS = (
+    "image_name",
+    "dr_grade",
+    "low_quality",
+    "method",
+    "levels",
+    "bits_per_pixel",
+    "mse",
+    "psnr",
+    "ssim",
+    "entropy",
+    "storage_kb",
+    "png_size_kb",
+    "seg_agreement_dice",
+    "seg_agreement_iou",
+    "seg_dice_gt",
+    "seg_iou_gt",
+    "seg_sensitivity",
+    "seg_specificity",
+    "graph_nodes",
+    "graph_edges",
+    "vessel_length",
+    "gnn_cosine",
+    "encoder_cosine",
+    "biomarker_rel_error",
+)
+
+OPTIONAL_METRICS = (
+    "seg_agreement_dice",
+    "seg_agreement_iou",
+    "seg_dice_gt",
+    "seg_iou_gt",
+    "seg_sensitivity",
+    "seg_specificity",
+    "graph_nodes",
+    "graph_edges",
+    "vessel_length",
+    "gnn_cosine",
+    "encoder_cosine",
+    "biomarker_rel_error",
+)
+
+
+def new_metric_row(
+    image_name: str,
+    dr_grade: Optional[int],
+    low_quality: bool,
+    method: str,
+    levels: int,
+    bits_per_pixel: float,
+    metrics: Dict[str, float],
+) -> Dict[str, object]:
+    """Construct one row and preserve blank values for unavailable phases."""
+    row: Dict[str, object] = {column: "" for column in METRIC_COLUMNS}
+    row.update(
+        {
+            "image_name": image_name,
+            "dr_grade": "" if dr_grade is None else dr_grade,
+            "low_quality": bool(low_quality),
+            "method": method,
+            "levels": levels,
+            "bits_per_pixel": bits_per_pixel,
+        }
+    )
+    for key, value in metrics.items():
+        if key in row:
+            row[key] = value
+    return row

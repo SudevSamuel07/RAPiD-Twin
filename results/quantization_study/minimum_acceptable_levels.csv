@@ -1,0 +1,56 @@
+phase,scope,dr_grade,method,metric,minimum_levels,threshold,mean_at_minimum,status
+phase_1_segmentation,all,,kmeans_rgb,seg_agreement_dice,,within 2.0% of paired 256-level baseline,,not_evaluated_phase_unavailable
+phase_1_segmentation,all,,uniform_green,seg_agreement_dice,,within 2.0% of paired 256-level baseline,,not_evaluated_phase_unavailable
+phase_1_segmentation,all,,uniform_rgb,seg_agreement_dice,,within 2.0% of paired 256-level baseline,,not_evaluated_phase_unavailable
+phase_1_segmentation,grade,0,kmeans_rgb,seg_agreement_dice,,within 2.0% of paired 256-level baseline,,not_evaluated_phase_unavailable
+phase_1_segmentation,grade,0,uniform_green,seg_agreement_dice,,within 2.0% of paired 256-level baseline,,not_evaluated_phase_unavailable
+phase_1_segmentation,grade,0,uniform_rgb,seg_agreement_dice,,within 2.0% of paired 256-level baseline,,not_evaluated_phase_unavailable
+phase_1_segmentation,grade,1,kmeans_rgb,seg_agreement_dice,,within 2.0% of paired 256-level baseline,,not_evaluated_phase_unavailable
+phase_1_segmentation,grade,1,uniform_green,seg_agreement_dice,,within 2.0% of paired 256-level baseline,,not_evaluated_phase_unavailable
+phase_1_segmentation,grade,1,uniform_rgb,seg_agreement_dice,,within 2.0% of paired 256-level baseline,,not_evaluated_phase_unavailable
+phase_1_segmentation,grade,2,kmeans_rgb,seg_agreement_dice,,within 2.0% of paired 256-level baseline,,not_evaluated_phase_unavailable
+phase_1_segmentation,grade,2,uniform_green,seg_agreement_dice,,within 2.0% of paired 256-level baseline,,not_evaluated_phase_unavailable
+phase_1_segmentation,grade,2,uniform_rgb,seg_agreement_dice,,within 2.0% of paired 256-level baseline,,not_evaluated_phase_unavailable
+phase_1_segmentation,grade,3,kmeans_rgb,seg_agreement_dice,,within 2.0% of paired 256-level baseline,,not_evaluated_phase_unavailable
+phase_1_segmentation,grade,3,uniform_green,seg_agreement_dice,,within 2.0% of paired 256-level baseline,,not_evaluated_phase_unavailable
+phase_1_segmentation,grade,3,uniform_rgb,seg_agreement_dice,,within 2.0% of paired 256-level baseline,,not_evaluated_phase_unavailable
+phase_1_segmentation,grade,4,kmeans_rgb,seg_agreement_dice,,within 2.0% of paired 256-level baseline,,not_evaluated_phase_unavailable
+phase_1_segmentation,grade,4,uniform_green,seg_agreement_dice,,within 2.0% of paired 256-level baseline,,not_evaluated_phase_unavailable
+phase_1_segmentation,grade,4,uniform_rgb,seg_agreement_dice,,within 2.0% of paired 256-level baseline,,not_evaluated_phase_unavailable
+phase_2_gnn,all,,kmeans_rgb,gnn_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_2_gnn,all,,uniform_green,gnn_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_2_gnn,all,,uniform_rgb,gnn_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_2_gnn,grade,0,kmeans_rgb,gnn_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_2_gnn,grade,0,uniform_green,gnn_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_2_gnn,grade,0,uniform_rgb,gnn_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_2_gnn,grade,1,kmeans_rgb,gnn_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_2_gnn,grade,1,uniform_green,gnn_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_2_gnn,grade,1,uniform_rgb,gnn_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_2_gnn,grade,2,kmeans_rgb,gnn_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_2_gnn,grade,2,uniform_green,gnn_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_2_gnn,grade,2,uniform_rgb,gnn_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_2_gnn,grade,3,kmeans_rgb,gnn_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_2_gnn,grade,3,uniform_green,gnn_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_2_gnn,grade,3,uniform_rgb,gnn_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_2_gnn,grade,4,kmeans_rgb,gnn_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_2_gnn,grade,4,uniform_green,gnn_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_2_gnn,grade,4,uniform_rgb,gnn_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_3_encoder,all,,kmeans_rgb,encoder_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_3_encoder,all,,uniform_green,encoder_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_3_encoder,all,,uniform_rgb,encoder_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_3_encoder,grade,0,kmeans_rgb,encoder_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_3_encoder,grade,0,uniform_green,encoder_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_3_encoder,grade,0,uniform_rgb,encoder_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_3_encoder,grade,1,kmeans_rgb,encoder_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_3_encoder,grade,1,uniform_green,encoder_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_3_encoder,grade,1,uniform_rgb,encoder_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_3_encoder,grade,2,kmeans_rgb,encoder_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_3_encoder,grade,2,uniform_green,encoder_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_3_encoder,grade,2,uniform_rgb,encoder_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_3_encoder,grade,3,kmeans_rgb,encoder_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_3_encoder,grade,3,uniform_green,encoder_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_3_encoder,grade,3,uniform_rgb,encoder_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_3_encoder,grade,4,kmeans_rgb,encoder_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_3_encoder,grade,4,uniform_green,encoder_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_3_encoder,grade,4,uniform_rgb,encoder_cosine,,> 0.950,,not_evaluated_phase_unavailable
+phase_8_biomarkers,all,,,biomarker_rel_error,,not specified,,not_evaluated_no_acceptance_threshold_or_importable_extractor
