@@ -52,6 +52,11 @@ def _numeric(value: object) -> Optional[float]:
     return result if math.isfinite(result) else None
 
 
+def _image_key(row: Dict[str, object]) -> str:
+    """Return a stable per-image join key, retaining compatibility with older rows."""
+    return str(row.get("image_id") or row.get("image_name", ""))
+
+
 def summarize_rows(rows: Sequence[Dict[str, object]]) -> List[Dict[str, object]]:
     """Summarize every numeric metric by method/level and by DR grade."""
     groups: Dict[Tuple[str, str, str, str], List[Dict[str, object]]] = {}
@@ -124,7 +129,7 @@ def paired_wilcoxon_rows(rows: Sequence[Dict[str, object]]) -> List[Dict[str, ob
         ]
 
     baseline = {
-        str(row["image_name"]): row
+        _image_key(row): row
         for row in rows
         if row.get("method") == "baseline" and str(row.get("levels")) == "256"
     }
@@ -168,7 +173,7 @@ def paired_wilcoxon_rows(rows: Sequence[Dict[str, object]]) -> List[Dict[str, ob
                 baseline_values: List[float] = []
                 quantized_values: List[float] = []
                 for row in scoped_rows:
-                    reference = baseline.get(str(row.get("image_name")))
+                    reference = baseline.get(_image_key(row))
                     if reference is None:
                         continue
                     base_value = _numeric(reference.get(metric))
@@ -229,13 +234,15 @@ def minimum_acceptable_rows(
     rows: Sequence[Dict[str, object]],
     agreement_drop: float = 0.02,
     cosine_threshold: float = 0.95,
+    ssim_threshold: float = 0.95,
+    classifier_kappa_tolerance: float = 0.05,
 ) -> List[Dict[str, object]]:
     """Find the coarsest tested level passing each available phase criterion."""
     specifications = (
-        ("ssim_0.95", "ssim", "absolute_threshold", 0.95),
+        ("ssim_threshold", "ssim", "absolute_threshold", ssim_threshold),
         ("agreement_dice_within_2pct", "seg_agreement_dice", "relative_to_baseline", agreement_drop),
-        ("embedding_cosine_0.95", "embedding_cosine", "absolute_threshold", cosine_threshold),
-        ("classifier_kappa_within_5pct", "classifier_kappa", "relative_to_baseline", 0.05),
+        ("embedding_cosine_threshold", "embedding_cosine", "absolute_threshold", cosine_threshold),
+        ("classifier_kappa_within_tolerance", "classifier_kappa", "relative_to_baseline", classifier_kappa_tolerance),
     )
     scopes: List[Tuple[str, Optional[int]]] = [("all", None)]
     grades = sorted(
@@ -245,7 +252,7 @@ def minimum_acceptable_rows(
     methods = sorted({str(row.get("method")) for row in rows if row.get("method") != "baseline"})
     result_rows: List[Dict[str, object]] = []
     baseline = {
-        str(row["image_name"]): row
+        _image_key(row): row
         for row in rows
         if row.get("method") == "baseline" and str(row.get("levels")) == "256"
     }
@@ -274,7 +281,7 @@ def minimum_acceptable_rows(
                     baseline_values: List[float] = []
                     for row in selected:
                         value = _numeric(row.get(metric))
-                        reference = baseline.get(str(row.get("image_name")))
+                        reference = baseline.get(_image_key(row))
                         base = _numeric(reference.get(metric)) if reference is not None else None
                         if value is not None and base is not None:
                             observed.append(value)
@@ -282,12 +289,12 @@ def minimum_acceptable_rows(
                     if observed:
                         candidates.append((level, float(np.mean(observed)), float(np.mean(baseline_values))))
 
-                if phase == "classifier_kappa_within_5pct" and scope == "grade":
+                if phase == "classifier_kappa_within_tolerance" and scope == "grade":
                     passes = []
                     threshold = "cohort-level criterion; not defined within a single grade"
                     status = "not_applicable_grade_scope"
                 elif threshold_kind == "relative_to_baseline":
-                    if phase == "classifier_kappa_within_5pct":
+                    if phase == "classifier_kappa_within_tolerance":
                         passes = [
                             item for item in candidates
                             if abs(item[1] - item[2]) <= threshold_value * abs(item[2]) + 1e-12
@@ -311,7 +318,7 @@ def minimum_acceptable_rows(
                         "minimum_levels": best[0] if best is not None else "",
                         "threshold": threshold,
                         "mean_at_minimum": best[1] if best is not None else "",
-                        "status": status if phase == "classifier_kappa_within_5pct" and scope == "grade" else (
+                        "status": status if phase == "classifier_kappa_within_tolerance" and scope == "grade" else (
                             "evaluated" if best is not None else (
                                 "no_level_passed" if candidates else "not_evaluated_phase_unavailable"
                             )
@@ -330,7 +337,14 @@ def write_csv(path: Path, rows: Sequence[Dict[str, object]], fieldnames: Sequenc
         writer.writerows(rows)
 
 
-def write_statistics(results_dir: Path, rows: Sequence[Dict[str, object]]) -> Dict[str, object]:
+def write_statistics(
+    results_dir: Path,
+    rows: Sequence[Dict[str, object]],
+    agreement_drop: float = 0.02,
+    cosine_threshold: float = 0.95,
+    ssim_threshold: float = 0.95,
+    classifier_kappa_tolerance: float = 0.05,
+) -> Dict[str, object]:
     """Write grouped summaries, paired tests, and acceptance tables."""
     summary_rows = summarize_rows(rows)
     summary_fields = ("scope", "dr_grade", "method", "levels", "metric", "count", "mean", "std", "median")
@@ -343,7 +357,13 @@ def write_statistics(results_dir: Path, rows: Sequence[Dict[str, object]]) -> Di
     )
     write_csv(results_dir / "paired_wilcoxon_holm.csv", test_rows, test_fields)
 
-    acceptance_rows = minimum_acceptable_rows(rows)
+    acceptance_rows = minimum_acceptable_rows(
+        rows,
+        agreement_drop=agreement_drop,
+        cosine_threshold=cosine_threshold,
+        ssim_threshold=ssim_threshold,
+        classifier_kappa_tolerance=classifier_kappa_tolerance,
+    )
     acceptance_fields = (
         "phase", "scope", "dr_grade", "method", "metric", "minimum_levels",
         "threshold", "mean_at_minimum", "status",

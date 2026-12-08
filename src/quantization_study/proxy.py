@@ -154,17 +154,17 @@ class ResNet50Features:
         try:
             import torch
             from torchvision.models import ResNet50_Weights, resnet50
-        except ImportError as error:
+        except (AttributeError, ImportError, RuntimeError, OSError) as error:
             raise RuntimeError(
-                "Embedding proxy requires torch and torchvision; install compatible "
-                "versions of both packages."
+                "Embedding proxy could not import torch/torchvision. Install compatible "
+                "versions of both packages and verify torchvision's compiled operators."
             ) from error
 
         self.torch = torch
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         try:
             model = resnet50(weights=ResNet50_Weights.DEFAULT)
-        except Exception as error:
+        except (AttributeError, ImportError, OSError, RuntimeError, TypeError) as error:
             raise RuntimeError(
                 "Could not load pretrained ImageNet ResNet-50 weights. Check torchvision "
                 "installation and pretrained-weight availability."
@@ -175,15 +175,23 @@ class ResNet50Features:
         self.mean = torch.tensor((0.485, 0.456, 0.406), device=self.device).view(1, 3, 1, 1)
         self.std = torch.tensor((0.229, 0.224, 0.225), device=self.device).view(1, 3, 1, 1)
 
-    def extract(self, rgb: np.ndarray) -> np.ndarray:
-        """Resize and normalize an RGB image, returning its pooled 2048-D embedding."""
+    def extract(self, rgb: np.ndarray, fov_mask: np.ndarray) -> np.ndarray:
+        """Return pooled 2048-D features after excluding pixels outside the FOV."""
+        if rgb.ndim != 3 or rgb.shape[2] != 3 or fov_mask.shape != rgb.shape[:2]:
+            raise ValueError("ResNet input must be RGB with a matching 2D FOV mask.")
         torch = self.torch
-        tensor = torch.from_numpy(np.ascontiguousarray(rgb)).to(self.device)
+        masked_rgb = np.where(fov_mask[:, :, None], rgb, 0).astype(np.uint8)
+        tensor = torch.from_numpy(np.ascontiguousarray(masked_rgb)).to(self.device)
         tensor = tensor.permute(2, 0, 1).unsqueeze(0).float().div_(255.0)
         tensor = torch.nn.functional.interpolate(
             tensor, size=(224, 224), mode="bilinear", align_corners=False
         )
+        resized_mask = torch.from_numpy(fov_mask.astype(np.uint8)).to(self.device)
+        resized_mask = torch.nn.functional.interpolate(
+            resized_mask[None, None].float(), size=(224, 224), mode="nearest"
+        ).bool()
         tensor = (tensor - self.mean) / self.std
+        tensor = torch.where(resized_mask, tensor, torch.zeros_like(tensor))
         with torch.inference_mode():
             return self.model(tensor).squeeze(0).detach().cpu().numpy().astype(np.float64)
 
@@ -206,7 +214,10 @@ def train_grade_classifier(
     except ImportError as error:
         raise RuntimeError("The classifier proxy requires scikit-learn.") from error
 
-    labeled = [record for record in records if record.dr_grade is not None and record.image_name in baseline_features]
+    labeled = [
+        record for record in records
+        if record.dr_grade is not None and (record.image_id or record.image_name) in baseline_features
+    ]
     grade_counts: Dict[int, int] = {}
     for record in labeled:
         grade_counts[record.dr_grade] = grade_counts.get(record.dr_grade, 0) + 1
@@ -222,7 +233,7 @@ def train_grade_classifier(
     )
     train_records = [eligible[int(index)] for index in train_indices]
     validation_records = [eligible[int(index)] for index in validation_indices]
-    train_features = np.stack([baseline_features[record.image_name] for record in train_records])
+    train_features = np.stack([baseline_features[record.image_id or record.image_name] for record in train_records])
     train_labels = np.asarray([record.dr_grade for record in train_records], dtype=np.int64)
     classifier = LogisticRegression(max_iter=1000, random_state=seed, class_weight="balanced")
     classifier.fit(train_features, train_labels)
@@ -237,11 +248,14 @@ def classifier_metrics(
     """Return accuracy and quadratic weighted kappa on fixed validation images."""
     from sklearn.metrics import accuracy_score, cohen_kappa_score
 
-    observed = [record for record in validation_records if record.image_name in features]
+    observed = [
+        record for record in validation_records
+        if (record.image_id or record.image_name) in features
+    ]
     if not observed:
         return {"classifier_accuracy": float("nan"), "classifier_kappa": float("nan")}
     truth = np.asarray([record.dr_grade for record in observed], dtype=np.int64)
-    matrix = np.stack([features[record.image_name] for record in observed])
+    matrix = np.stack([features[record.image_id or record.image_name] for record in observed])
     predicted = classifier.predict(matrix)
     kappa = cohen_kappa_score(truth, predicted, weights="quadratic")
     return {

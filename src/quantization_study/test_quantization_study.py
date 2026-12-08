@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import builtins
 import csv
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
 
 from .data import load_image_records, stratified_per_grade_subset
-from .proxy import frangi_vessel_mask
+from .proxy import ResNet50Features, frangi_vessel_mask
 from .run import _conditions
-from .statistics import minimum_acceptable_rows
+from .schema import new_metric_row
+from .statistics import minimum_acceptable_rows, paired_wilcoxon_rows
 from .image_ops import (
     field_of_view_mask,
     image_fidelity_metrics,
@@ -90,9 +93,57 @@ class QuantizationStudyTests(unittest.TestCase):
         metrics = image_fidelity_metrics(original, quantized, fov, bits_per_pixel=8.0)
         self.assertAlmostEqual(metrics["green_only_mse"], 100.0)
         self.assertAlmostEqual(metrics["rgb_green_channel_mse"], 100.0)
+        self.assertAlmostEqual(metrics["green_only_psnr"], metrics["rgb_green_channel_psnr"])
         self.assertLess(metrics["green_only_mse"], metrics["mse"])
         self.assertGreater(metrics["green_only_png_size_kb"], 0.0)
         self.assertLess(metrics["green_only_png_size_kb"], metrics["png_size_kb"])
+
+    def test_metric_rows_include_proxy_sources(self) -> None:
+        """Proxy provenance has explicit CSV columns."""
+        row = new_metric_row(
+            image_name="sample.png",
+            image_id="nested/sample.png",
+            dr_grade=1,
+            low_quality=False,
+            method="uniform_rgb",
+            levels=8,
+            bits_per_pixel=9.0,
+            metrics={
+                "segmentation_source": "proxy_frangi_otsu",
+                "embedding_source": "proxy_imagenet_resnet50",
+                "classifier_source": "not_run",
+            },
+        )
+        self.assertEqual(row["segmentation_source"], "proxy_frangi_otsu")
+        self.assertEqual(row["embedding_source"], "proxy_imagenet_resnet50")
+        self.assertEqual(row["classifier_source"], "not_run")
+
+    def test_missing_torchvision_has_actionable_error(self) -> None:
+        """An unavailable optional embedding dependency gives an install hint."""
+        original_import = builtins.__import__
+
+        def without_torchvision(name, globals=None, locals=None, fromlist=(), level=0):
+            if name == "torchvision.models":
+                raise ImportError("simulated missing torchvision")
+            return original_import(name, globals, locals, fromlist, level)
+
+        with patch("builtins.__import__", side_effect=without_torchvision):
+            with self.assertRaisesRegex(RuntimeError, "Install compatible versions"):
+                ResNet50Features()
+
+    def test_paired_tests_use_unique_relative_image_ids(self) -> None:
+        """Same basenames in separate folders remain distinct Wilcoxon pairs."""
+        rows = [
+            {"image_name": "same.png", "image_id": "left/same.png", "method": "baseline", "levels": 256, "mse": 0.0},
+            {"image_name": "same.png", "image_id": "right/same.png", "method": "baseline", "levels": 256, "mse": 0.0},
+            {"image_name": "same.png", "image_id": "left/same.png", "method": "uniform_rgb", "levels": 8, "mse": 2.0},
+            {"image_name": "same.png", "image_id": "right/same.png", "method": "uniform_rgb", "levels": 8, "mse": 4.0},
+        ]
+        result = next(
+            row for row in paired_wilcoxon_rows(rows)
+            if row["method"] == "uniform_rgb" and row["levels"] == "8" and row["metric"] == "mse"
+        )
+        self.assertEqual(result["n_pairs"], 2)
 
     def test_custom_levels_keep_the_eight_level_green_condition(self) -> None:
         """The green sweep includes the study's required 8-level condition."""
@@ -142,11 +193,34 @@ class QuantizationStudyTests(unittest.TestCase):
         summary = minimum_acceptable_rows(rows)
         grade_rows = [row for row in summary if row["scope"] == "grade" and row["dr_grade"] == 2]
         passed = {row["phase"]: row["minimum_levels"] for row in grade_rows}
-        self.assertEqual(passed["ssim_0.95"], 16)
+        self.assertEqual(passed["ssim_threshold"], 16)
         self.assertEqual(passed["agreement_dice_within_2pct"], 16)
-        self.assertEqual(passed["embedding_cosine_0.95"], 16)
-        classifier = next(row for row in grade_rows if row["phase"] == "classifier_kappa_within_5pct")
+        self.assertEqual(passed["embedding_cosine_threshold"], 16)
+        classifier = next(row for row in grade_rows if row["phase"] == "classifier_kappa_within_tolerance")
         self.assertEqual(classifier["status"], "not_applicable_grade_scope")
+
+    def test_classifier_kappa_tolerance_is_configurable(self) -> None:
+        """Classifier acceptance uses the configured relative baseline tolerance."""
+        rows = [
+            {
+                "image_name": "sample.png", "dr_grade": 2, "method": "baseline", "levels": 256,
+                "ssim": 1.0, "seg_agreement_dice": 1.0, "embedding_cosine": 1.0, "classifier_kappa": 0.8,
+            },
+            {
+                "image_name": "sample.png", "dr_grade": 2, "method": "uniform_rgb", "levels": 16,
+                "ssim": 0.95, "seg_agreement_dice": 0.99, "embedding_cosine": 0.95, "classifier_kappa": 0.74,
+            },
+            {
+                "image_name": "sample.png", "dr_grade": 2, "method": "uniform_rgb", "levels": 8,
+                "ssim": 0.95, "seg_agreement_dice": 0.99, "embedding_cosine": 0.95, "classifier_kappa": 0.70,
+            },
+        ]
+        summary = minimum_acceptable_rows(rows, classifier_kappa_tolerance=0.10)
+        classifier = next(
+            row for row in summary
+            if row["phase"] == "classifier_kappa_within_tolerance" and row["scope"] == "all"
+        )
+        self.assertEqual(classifier["minimum_levels"], 16)
 
     def test_nested_kaggle_layout_matches_stems_and_grades(self) -> None:
         """KaggleHub's nested image folder and extensionless CSV IDs resolve."""
@@ -185,6 +259,25 @@ class QuantizationStudyTests(unittest.TestCase):
             self.assertEqual(len(records), 1)
             self.assertIsNone(records[0].dr_grade)
             self.assertEqual(records[0].mask_path, masks_dir / "drive_01.png")
+            self.assertEqual(metadata["masked_image_count"], 1)
+
+    def test_drive_test_image_matches_gif_manual_mask(self) -> None:
+        """Standard DRIVE test-image and manual-mask filenames are paired."""
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            images_dir = root / "images"
+            masks_dir = root / "masks"
+            images_dir.mkdir()
+            masks_dir.mkdir()
+            Image.fromarray(np.full((12, 12, 3), 100, dtype=np.uint8)).save(
+                images_dir / "01_test.tif"
+            )
+            Image.fromarray(np.zeros((12, 12), dtype=np.uint8)).save(
+                masks_dir / "01_manual1.gif"
+            )
+
+            records, metadata = load_image_records(root, seed=42)
+            self.assertEqual(records[0].mask_path, masks_dir / "01_manual1.gif")
             self.assertEqual(metadata["masked_image_count"], 1)
 
 

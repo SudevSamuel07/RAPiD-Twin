@@ -90,6 +90,7 @@ def _blank_row(record: ImageRecord, method: str, level: int, low_quality: bool) 
     """Construct an output row for unreadable images or failed conditions."""
     return new_metric_row(
         image_name=record.image_name,
+        image_id=record.image_id or record.image_name,
         dr_grade=record.dr_grade,
         low_quality=low_quality,
         method=method,
@@ -142,6 +143,14 @@ def run_study(args: argparse.Namespace) -> Dict[str, object]:
     )
     levels = _unique_levels(args.levels, "--levels")
     kmeans_levels = _unique_levels(args.kmeans_levels, "--kmeans-levels")
+    if not 0.0 <= args.ssim_threshold <= 1.0:
+        raise ValueError("--ssim-threshold must be in [0, 1].")
+    if not 0.0 <= args.agreement_drop <= 1.0:
+        raise ValueError("--agreement-drop must be in [0, 1].")
+    if not -1.0 <= args.embedding_cosine_threshold <= 1.0:
+        raise ValueError("--embedding-cosine-threshold must be in [-1, 1].")
+    if not 0.0 <= args.classifier_kappa_tolerance <= 1.0:
+        raise ValueError("--classifier-kappa-tolerance must be in [0, 1].")
     conditions = _conditions(levels, kmeans_levels, args.clahe)
     records, data_metadata = load_image_records(
         data_dir=args.data_dir,
@@ -186,7 +195,12 @@ def run_study(args: argparse.Namespace) -> Dict[str, object]:
     if feature_extractor is not None:
         for record in tqdm(records, desc="Extracting baseline embeddings", unit="image"):
             try:
-                baseline_features[record.image_name] = feature_extractor.extract(load_rgb(record.image_path))
+                original = load_rgb(record.image_path)
+                fov_mask = field_of_view_mask(original, threshold=args.fov_threshold)
+                if fov_mask.any():
+                    baseline_features[record.image_id or record.image_name] = feature_extractor.extract(
+                        original, fov_mask
+                    )
             except ValueError as error:
                 LOGGER.warning("Baseline embedding skipped for %s: %s", record.image_name, error)
     if args.train_classifier:
@@ -243,13 +257,23 @@ def run_study(args: argparse.Namespace) -> Dict[str, object]:
                 baseline_mask=base_segmentation,
             )
         )
-        baseline_feature = baseline_features.get(record.image_name)
+        baseline_feature = baseline_features.get(record.image_id or record.image_name)
+        baseline_metrics.update(
+            {
+                "segmentation_source": "proxy_frangi_otsu",
+                "embedding_source": (
+                    "proxy_imagenet_resnet50" if baseline_feature is not None else "unavailable"
+                ),
+                "classifier_source": "not_run",
+            }
+        )
         if baseline_feature is not None:
             baseline_metrics["encoder_cosine"] = 1.0
             baseline_metrics["embedding_cosine"] = 1.0
         metric_rows.append(
             new_metric_row(
                 image_name=record.image_name,
+                image_id=record.image_id or record.image_name,
                 dr_grade=record.dr_grade,
                 low_quality=quality.low_quality,
                 method="baseline",
@@ -309,15 +333,25 @@ def run_study(args: argparse.Namespace) -> Dict[str, object]:
                         baseline_mask=base_segmentation,
                     )
                 )
-                if feature_extractor is not None and baseline_feature is not None:
-                    quantized_feature = feature_extractor.extract(quantized)
+                fidelity["segmentation_source"] = "proxy_frangi_otsu"
+                fidelity["embedding_source"] = (
+                    "proxy_imagenet_resnet50"
+                    if feature_extractor is not None and baseline_feature is not None
+                    else "unavailable"
+                )
+                fidelity["classifier_source"] = "not_run"
+                if feature_extractor is not None and baseline_feature is not None and fov_mask.any():
+                    quantized_feature = feature_extractor.extract(quantized, fov_mask)
                     similarity = cosine_similarity(baseline_feature, quantized_feature)
                     fidelity["encoder_cosine"] = similarity
                     fidelity["embedding_cosine"] = similarity
-                    variant_features.setdefault((method, level), {})[record.image_name] = quantized_feature
+                    variant_features.setdefault((method, level), {})[
+                        record.image_id or record.image_name
+                    ] = quantized_feature
                 metric_rows.append(
                     new_metric_row(
                         image_name=record.image_name,
+                        image_id=record.image_id or record.image_name,
                         dr_grade=record.dr_grade,
                         low_quality=quality.low_quality,
                         method=method,
@@ -360,9 +394,13 @@ def run_study(args: argparse.Namespace) -> Dict[str, object]:
                 for name, feature in features.items()
             }
         baseline_predictions = {
-            record.image_name: int(classifier.predict(baseline_features[record.image_name].reshape(1, -1))[0])
+                record.image_id or record.image_name: int(
+                    classifier.predict(
+                        baseline_features[record.image_id or record.image_name].reshape(1, -1)
+                    )[0]
+                )
             for record in classifier_validation
-            if record.image_name in baseline_features
+                if (record.image_id or record.image_name) in baseline_features
         }
 
         def annotate_classifier(
@@ -372,7 +410,7 @@ def run_study(args: argparse.Namespace) -> Dict[str, object]:
         ) -> None:
             validation = [
                 record for record in classifier_validation
-                if record.image_name in predictions
+                if (record.image_id or record.image_name) in predictions
             ]
             if not validation:
                 return
@@ -391,11 +429,17 @@ def run_study(args: argparse.Namespace) -> Dict[str, object]:
                 if row.get("method") != method or str(row.get("levels")) != str(level):
                     continue
                 name = str(row.get("image_name"))
-                if name not in predictions:
+                image_id = str(row.get("image_id") or name)
+                if image_id not in predictions:
                     continue
-                truth = next(record.dr_grade for record in validation if record.image_name == name)
-                row["classifier_accuracy"] = float(predictions[name] == truth)
+                truth = next(
+                    record.dr_grade
+                    for record in validation
+                    if (record.image_id or record.image_name) == image_id
+                )
+                row["classifier_accuracy"] = float(predictions[image_id] == truth)
                 row["classifier_kappa"] = aggregate["classifier_kappa"]
+                row["classifier_source"] = "proxy_resnet50_logistic_regression"
 
         annotate_classifier("baseline", 256, baseline_predictions)
         for method, level in variant_features:
@@ -403,7 +447,14 @@ def run_study(args: argparse.Namespace) -> Dict[str, object]:
 
     metrics_path = results_dir / "metrics.csv"
     write_csv(metrics_path, metric_rows, METRIC_COLUMNS)
-    reports = write_statistics(results_dir, metric_rows)
+    reports = write_statistics(
+        results_dir,
+        metric_rows,
+        agreement_drop=args.agreement_drop,
+        cosine_threshold=args.embedding_cosine_threshold,
+        ssim_threshold=args.ssim_threshold,
+        classifier_kappa_tolerance=args.classifier_kappa_tolerance,
+    )
     save_average_metric_plots(visualization_dir, reports["summary_rows"])
     save_grade_metric_plots(visualization_dir, reports["summary_rows"])
     save_minimum_level_table(visualization_dir, reports["minimum_acceptable_rows"])
@@ -421,6 +472,12 @@ def run_study(args: argparse.Namespace) -> Dict[str, object]:
         "kmeans_levels": kmeans_levels,
         "clahe_enabled": args.clahe,
         "per_grade": args.per_grade,
+        "acceptance_criteria": {
+            "ssim_threshold": args.ssim_threshold,
+            "agreement_drop": args.agreement_drop,
+            "embedding_cosine_threshold": args.embedding_cosine_threshold,
+            "classifier_kappa_tolerance": args.classifier_kappa_tolerance,
+        },
         "image_metrics_device": "cpu",
         "model_inference": "downstream proxy; results are not RAPiD-Twin performance",
         "downstream_source": "proxy_not_rapid_twin",
@@ -473,6 +530,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--fov-threshold", type=int, default=5)
     parser.add_argument("--dark-threshold", type=float, default=15.0)
     parser.add_argument("--blur-threshold", type=float, default=5.0)
+    parser.add_argument("--ssim-threshold", type=float, default=0.95)
+    parser.add_argument("--agreement-drop", type=float, default=0.02)
+    parser.add_argument("--embedding-cosine-threshold", type=float, default=0.95)
+    parser.add_argument("--classifier-kappa-tolerance", type=float, default=0.05)
     parser.add_argument("--clahe", action="store_true", help="Add CLAHE-before-quantization conditions.")
     parser.add_argument("--clahe-clip-limit", type=float, default=2.0)
     parser.add_argument("--clahe-tile-grid-size", type=int, default=8)

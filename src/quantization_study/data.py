@@ -11,7 +11,7 @@ import numpy as np
 
 
 IMAGE_EXTENSIONS = {".bmp", ".jpeg", ".jpg", ".png", ".tif", ".tiff"}
-MASK_EXTENSIONS = {".bmp", ".jpeg", ".jpg", ".png", ".tif", ".tiff"}
+MASK_EXTENSIONS = {".bmp", ".gif", ".jpeg", ".jpg", ".png", ".tif", ".tiff"}
 
 
 @dataclass(frozen=True)
@@ -22,6 +22,7 @@ class ImageRecord:
     image_name: str
     dr_grade: Optional[int]
     mask_path: Optional[Path]
+    image_id: str = ""
 
 
 def _resolve_optional_path(data_dir: Path, value: Optional[Path]) -> Optional[Path]:
@@ -134,14 +135,15 @@ def _index_masks(masks_dir: Optional[Path]) -> Dict[str, Path]:
 
 def _match_mask(image_path: Path, masks: Dict[str, Path]) -> Optional[Path]:
     """Match masks by stem, accepting common manual-label suffixes."""
-    direct = masks.get(image_path.stem.casefold())
+    image_stem = image_path.stem.casefold()
+    direct = masks.get(image_stem)
     if direct is not None:
         return direct
-    candidates = (
-        f"{image_path.stem}_manual1".casefold(),
-        f"{image_path.stem}_1stho".casefold(),
-        f"{image_path.stem}_mask".casefold(),
-    )
+    suffixes = ("_manual1", "_1stho", "_mask")
+    candidates = [f"{image_stem}{suffix}" for suffix in suffixes]
+    if image_stem.endswith("_test"):
+        drive_stem = image_stem[:-len("_test")]
+        candidates.extend(f"{drive_stem}{suffix}" for suffix in suffixes)
     return next((masks[key] for key in candidates if key in masks), None)
 
 
@@ -265,6 +267,7 @@ def load_image_records(
                 image_name=image_path.name,
                 dr_grade=grade,
                 mask_path=mask_path,
+                image_id=image_path.relative_to(resolved_images).as_posix(),
             )
         )
 

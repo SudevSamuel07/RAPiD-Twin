@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Dict, Mapping, Optional
 
 
 METRIC_COLUMNS = (
     "image_name",
+    "image_id",
     "dr_grade",
     "low_quality",
     "method",
@@ -39,6 +40,9 @@ METRIC_COLUMNS = (
     "embedding_cosine",
     "classifier_accuracy",
     "classifier_kappa",
+    "segmentation_source",
+    "embedding_source",
+    "classifier_source",
     "biomarker_rel_error",
 )
 
@@ -68,13 +72,15 @@ def new_metric_row(
     method: str,
     levels: int,
     bits_per_pixel: float,
-    metrics: Dict[str, float],
+    metrics: Mapping[str, object],
+    image_id: Optional[str] = None,
 ) -> Dict[str, object]:
     """Construct one row and preserve blank values for unavailable phases."""
     row: Dict[str, object] = {column: "" for column in METRIC_COLUMNS}
     row.update(
         {
             "image_name": image_name,
+            "image_id": image_id or image_name,
             "dr_grade": "" if dr_grade is None else dr_grade,
             "low_quality": bool(low_quality),
             "method": method,

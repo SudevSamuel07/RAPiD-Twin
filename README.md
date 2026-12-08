@@ -59,9 +59,53 @@ These are notebook-recorded historical observations, not independently reproduce
 
 The audited workspace contained large dataset/checkpoint files and a potential credential file at `datasets/kaggle.json`. Do not publish the workspace wholesale. Exclude credentials, participant-level records, wearable exports, raw datasets, archives, caches, and model checkpoints by default. Verify dataset terms and inspect notebook outputs before any public upload.
 
+Quantization-study inputs under `data_drive/` and general `datasets/` paths are not fully ignored by `.gitignore`; keep these directories and any generated study images unstaged and uncommitted.
+
 ## Reproducibility
 
 The audit covered 37 notebook paths: 36 parsed successfully and one root-level `DT.ipynb` was a malformed fragment. Across parsed notebooks, 557 code cells were found (366 marked executed, 191 unexecuted), with 8 saved errors and 2 exact duplicate groups. Execution counters and saved outputs are historical evidence, not proof that the notebooks can be rerun today.
+
+## Quantization study (extension)
+
+### Objective
+
+Measure how reducing pixel-intensity levels in retinal fundus images affects image fidelity and downstream vessel/embedding stability, and identify the minimum number of levels that stays close to the unquantized 256-level baseline.
+
+### Research questions
+
+1. How do PSNR, SSIM, and file size change as the number of quantization levels decreases?
+2. How stable are vessel segmentations and image embeddings after quantization?
+3. Are severe DR grades affected more than healthy retinas?
+
+### Method
+
+The study uses a fixed-seed, stratified EyePACS subset from `tanlikesmath/diabetic-retinopathy-resized`, with N images selected per DR grade (`--per-grade`, default 40). EyePACS images are already resized and JPEG-compressed, so the 256-level baseline is the same compressed image before additional quantization, not a pristine source image. Conditions include independent per-channel RGB quantization, green-channel-only quantization, and K-means RGB colour quantization. Pixel-fidelity and segmentation comparisons are measured inside an FOV mask; actual PNG byte counts measure complete encoded files. Green-only MSE/PSNR/SSIM use the green channel alone and must not be compared directly to whole-image RGB metrics; matching RGB green-channel columns are provided for channel-to-channel comparison. Paired per-image Wilcoxon tests use Holm correction. Acceptance thresholds are configurable: SSIM >= 0.95, agreement Dice no lower than 2% below the 256-level baseline, embedding cosine >= 0.95, and (when enabled) classifier quadratic weighted kappa within 5% of baseline.
+
+### Downstream evaluation (proxy)
+
+RAPiD-Twin checkpoints are not present in this repository. Phase 1–3 and Phase 8 were **NOT evaluated**. When those model checkpoints/adapters are unavailable, the study uses classical Frangi/Otsu vessel segmentation and generic ImageNet ResNet-50 embeddings (and optionally a classifier trained on those embeddings). These are proxy-pipeline results and must not be read as RAPiD-Twin performance.
+
+### Results
+
+**TO BE FILLED AFTER REAL RUN.** No result values are reported here until the study has been run on the real EyePACS subset. Generated reports and figures belong under [`results/quantization_study/`](results/quantization_study/).
+
+### How to run
+
+Install the study and embedding dependencies:
+
+```powershell
+python -m pip install numpy scipy Pillow scikit-learn matplotlib tqdm torch torchvision
+```
+
+After preparing `data/images/` and `data/subset_labels.csv` as described in [`src/quantization_study/README.md`](src/quantization_study/README.md), run from the repository root:
+
+```powershell
+python -m src.quantization_study.run --data-dir data --per-grade 40 --seed 42
+```
+
+### Limitations
+
+This is a research experiment, not a clinical validation. EyePACS images are pre-compressed and the supplied EyePACS data has no vessel masks. Proxy metrics do not represent RAPiD-Twin behaviour. The early five-image pilot was exploratory only and should not be treated as a representative or powered result.
 
 ## API and deployment status
 
