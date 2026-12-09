@@ -1,0 +1,103 @@
+{
+  "study": "RAPiD-Twin retinal pixel quantization study",
+  "seed": 42,
+  "levels": [
+    256,
+    128,
+    64,
+    32,
+    16,
+    8,
+    4,
+    2
+  ],
+  "kmeans_levels": [
+    64,
+    32,
+    16,
+    8,
+    4
+  ],
+  "clahe_enabled": false,
+  "per_grade": 40,
+  "acceptance_criteria": {
+    "ssim_threshold": 0.95,
+    "agreement_drop": 0.02,
+    "embedding_cosine_threshold": 0.95,
+    "classifier_kappa_tolerance": 0.05
+  },
+  "image_metrics_device": "cpu",
+  "model_inference": "downstream proxy; results are not RAPiD-Twin performance",
+  "downstream_source": "proxy_not_rapid_twin",
+  "rapid_twin_checkpoints": {
+    "segmentation": null,
+    "retinal_encoder": null
+  },
+  "embedding_proxy": "pretrained ImageNet ResNet-50 global-average-pooled features",
+  "classifier_enabled": true,
+  "selected_image_count": 200,
+  "generated_quantization_rows": 4200,
+  "unreadable_images": [],
+  "low_quality_counts": {
+    "blurred": 12,
+    "very_dark": 3
+  },
+  "dataset": {
+    "data_dir": "C:\\Users\\sudev\\RAPiD-Twin\\datasets\\diabetic-retinopathy-resized",
+    "images_dir": "C:\\Users\\sudev\\RAPiD-Twin\\datasets\\diabetic-retinopathy-resized\\resized_train\\resized_train",
+    "labels_file": "C:\\Users\\sudev\\RAPiD-Twin\\datasets\\diabetic-retinopathy-resized\\trainLabels.csv",
+    "masks_dir": null,
+    "available_images": 35126,
+    "selected_images": 200,
+    "per_grade_sample_limit": 40,
+    "source_split": "training_partition",
+    "split_overlap_note": "Input paths identify a training partition. Patient-level IDs and split manifests are unavailable, so overlap with upstream model training cannot be ruled out.",
+    "masked_image_count": 0,
+    "grade_counts": {
+      "0": 40,
+      "1": 40,
+      "2": 40,
+      "3": 40,
+      "4": 40
+    }
+  },
+  "phase_status": {
+    "phase_1_segmentation": {
+      "status": "skipped",
+      "expected_checkpoint": "Digital Twin/checkpoint/best_seg_model.pt",
+      "reason": "AttentionUNet and inference code are defined inside notebooks/02_phase1_segmentation_finetune.ipynb; there is no importable source module or checkpoint in this checkout."
+    },
+    "phase_2_graph_gnn": {
+      "status": "skipped",
+      "expected_checkpoint": "Digital Twin/checkpoint/retinal_gnn_v2.pt",
+      "reason": "build_vascular_graph_v2 and RetinalGraphTransformer are defined inside notebooks/03_phase2_graph_gnn.ipynb; there is no importable source module or checkpoint in this checkout."
+    },
+    "phase_3_retinal_encoder": {
+      "status": "skipped",
+      "expected_checkpoint": "Digital Twin/checkpoint/retinal_encoder_best.pt",
+      "reason": "RetinalStructureEncoder and its inference helpers are defined inside notebooks/04_phase3_retinal_encoder.ipynb; there is no importable source module or checkpoint in this checkout."
+    },
+    "phase_8_biomarkers": {
+      "status": "skipped",
+      "expected_checkpoint": "none",
+      "reason": "BiomarkerExtractor and build_vascular_graph are defined inside notebooks/09_phase8_biomarkers.ipynb, which is source-only and has no importable module."
+    }
+  },
+  "overlap_and_scope_warnings": [
+    "Input paths identify a training partition. Patient-level IDs and split manifests are unavailable, so overlap with upstream model training cannot be ruled out.",
+    "Low-quality flags by reason: {'blurred': 12, 'very_dark': 3}.",
+    "AttentionUNet and inference code are defined inside notebooks/02_phase1_segmentation_finetune.ipynb; there is no importable source module or checkpoint in this checkout.",
+    "build_vascular_graph_v2 and RetinalGraphTransformer are defined inside notebooks/03_phase2_graph_gnn.ipynb; there is no importable source module or checkpoint in this checkout.",
+    "RetinalStructureEncoder and its inference helpers are defined inside notebooks/04_phase3_retinal_encoder.ipynb; there is no importable source module or checkpoint in this checkout.",
+    "BiomarkerExtractor and build_vascular_graph are defined inside notebooks/09_phase8_biomarkers.ipynb, which is source-only and has no importable module."
+  ],
+  "outputs": {
+    "metrics": "C:\\Users\\sudev\\RAPiD-Twin\\results\\quantization_study_real_run_20261209\\metrics.csv",
+    "summary_statistics": "C:\\Users\\sudev\\RAPiD-Twin\\results\\quantization_study_real_run_20261209\\summary_statistics.csv",
+    "paired_tests": "C:\\Users\\sudev\\RAPiD-Twin\\results\\quantization_study_real_run_20261209\\paired_wilcoxon_holm.csv",
+    "minimum_acceptable_levels": "C:\\Users\\sudev\\RAPiD-Twin\\results\\quantization_study_real_run_20261209\\minimum_acceptable_levels.csv",
+    "results_summary_csv": "C:\\Users\\sudev\\RAPiD-Twin\\results\\quantization_study_real_run_20261209\\results_summary.csv",
+    "results_summary_markdown": "C:\\Users\\sudev\\RAPiD-Twin\\results\\quantization_study_real_run_20261209\\results_summary.md",
+    "figures": "C:\\Users\\sudev\\RAPiD-Twin\\results\\quantization_study_real_run_20261209\\figures"
+  }
+}

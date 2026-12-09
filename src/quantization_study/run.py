@@ -408,10 +408,12 @@ def run_study(args: argparse.Namespace) -> Dict[str, object]:
             level: int,
             predictions: Dict[str, int],
         ) -> None:
-            validation = [
-                record for record in classifier_validation
+            validation_by_id = {
+                str(record.image_id or record.image_name): record
+                for record in classifier_validation
                 if (record.image_id or record.image_name) in predictions
-            ]
+            }
+            validation = list(validation_by_id.values())
             if not validation:
                 return
             aggregate = classifier_metrics(
@@ -430,14 +432,12 @@ def run_study(args: argparse.Namespace) -> Dict[str, object]:
                     continue
                 name = str(row.get("image_name"))
                 image_id = str(row.get("image_id") or name)
-                if image_id not in predictions:
+                validation_record = validation_by_id.get(image_id)
+                if image_id not in predictions or validation_record is None:
                     continue
-                truth = next(
-                    record.dr_grade
-                    for record in validation
-                    if (record.image_id or record.image_name) == image_id
+                row["classifier_accuracy"] = float(
+                    predictions[image_id] == validation_record.dr_grade
                 )
-                row["classifier_accuracy"] = float(predictions[image_id] == truth)
                 row["classifier_kappa"] = aggregate["classifier_kappa"]
                 row["classifier_source"] = "proxy_resnet50_logistic_regression"
 
